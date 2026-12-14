@@ -29,7 +29,7 @@ class PandaGrasper(gym.Env):
 
         1. `link7` is the last arm link. `hand` is the body that represents the gripper mounting/palm.
         2. `left_finger` and `right_finger` are the 2 movable fingers
-        3. `hand` is the rigid part of the enf-effector that the fingers are attached to. 
+        3. `hand` is the rigid part of the end-effector that the fingers are attached to. 
         4. Usig data.body("hand").xpos provides a convenient way for the end effector position
 
         '''
@@ -64,12 +64,12 @@ class PandaGrasper(gym.Env):
                                             high=np.inf, shape=(obs_dim,), dtype=np.float64)
  
         # set initial state of the arm 
-        # commonly used ready pose for the Panda, similar to one used in mnay papers and original Franka demos. 
+        # commonly used ready pose for the Panda, similar to one used in many papers and original Franka demos. 
         # nor arbit, comfortable configuration that keeps the arm in front of the robot with good manipulability and away from joint limits and singularities. 
         self.home_qpos = np.array([0, -0.785, 0, -2.356, 0., 1.571, 0.785])
 
         # set max number of steps per episode: before truncation/termination
-        self.max_episode_steps = 500
+        self.max_episode_steps = 1000
         self.current_step = 0
 
         # multiple simulation substeps
@@ -80,8 +80,10 @@ class PandaGrasper(gym.Env):
 
         self.success_count = 0
         self.grasp_state = "approach"   # "approach" -> "closed" -> "lift"
-        self.vertical_closed = "not_done"
-        self.horizontal_closed = "not_done"
+
+        # cube dimensions
+        self.dim_cube = 2.0 * self.model.geom_size[self.cube_geom_id][0]
+        self.closeWait = 0.3  # Simulated seconds for the fingers to close
 
     # Write a function to obtain the observation from the environment
     def _get_obs(self):
@@ -174,8 +176,6 @@ class PandaGrasper(gym.Env):
 
         # set state machine
         self.grasp_state = "approach"
-        self.vertical_closed = "not_done"
-        self.horizontal_closed = "not_done"
 
         """
         A body that has a <freejoint> does not store its position in body.pos permanently.
@@ -240,8 +240,8 @@ class PandaGrasper(gym.Env):
 
         # fingers are grasping the cube from adjacent faces which is a problem  
         midpoint = 0.5 * (left_tip_pos + right_tip_pos)
-        midpoint_error = np.linalg.norm(midpoint - cube_pos)
-        reward -= 6.0 * midpoint_error
+        total_error = np.linalg.norm(midpoint - cube_pos)
+        reward -= 6.0 * total_error
 
         # 5. Contact (kept modest)
         if left_contact:
@@ -314,136 +314,105 @@ class PandaGrasper(gym.Env):
         return 0.0
 
     def classical_controller(self, data, cube_pos, ee_pos):
-        """
-        Classical controller that aims for a top-down antipodal grasp.
-        Gripper convention: 0.0 = closed, 1.0 = open
-        """
-        # Current state of franka_panda
+
+        """ Translational Errors """
+        # 1. Franka Panda Current State and Distance between EE and Cube
         q = data.qpos[0:7].copy()
 
-        # metrics
-        dist = np.linalg.norm(ee_pos - cube_pos) # distance between end effector and 
-        
-        # Fingertip positions (sites)
-        left_tip  = data.site("left_fingertip").xpos.copy()
-        right_tip = data.site("right_fingertip").xpos.copy()
+        # 2. Fingertip positions and Vectors
+        lTip = data.site("left_fingertip").xpos.copy()
+        rTip = data.site("right_fingertip").xpos.copy()
+        fVec = rTip - lTip
+        fVecU = fVec/(np.linalg.norm(fVec) + 1e-8)
 
-        # Finger vectors
-        finger_vec = right_tip - left_tip
-        finger_vec_norm = np.linalg.norm(finger_vec) + 1e-8
-        finger_dir = finger_vec/finger_vec_norm
+        # 3. Cube Vectors
+        cVec = data.body(self.cube_body_id).xmat.reshape(3, 3)
 
-        # Cube vectors
-        R_cube = data.body(self.cube_body_id).xmat.reshape(3, 3)
-        cube_x_axis = R_cube[:, 0]
-        cube_y_axis = R_cube[:, 1]
-        cube_z_axis = R_cube[:, 2]
+        # 4. Midpoint, Horizontal and Vertical errors
+        mPos = 0.5* (rTip + lTip)
+        hPosErr = np.linalg.norm((cube_pos - mPos)[:2])
+        vPosErr = abs(mPos[2] - cube_pos[2])
 
-        # Compute desired funger direction
-        ## choose the one which is more aligned to finger currently
-        ## to minimize actuator movement
-        if abs(np.dot(finger_dir, cube_x_axis)) >= abs(np.dot(finger_dir, cube_y_axis)):
-            desired_finger_dir = cube_x_axis * np.sign(np.dot(finger_dir, cube_x_axis))
-        else:
-            desired_finger_dir = cube_y_axis * np.sign(np.dot(finger_dir, cube_y_axis))
+        # 5. Define targets
+        approach_target = cube_pos.copy()
+        approach_target[2] += 0.05 * self.dim_cube # 0.05 * 50mm = 2.5mm 
+        both_touching = (
+            self._check_contact("left_finger", "cube")
+            and self._check_contact("right_finger", "cube")
+        )
 
-        finger_ori_error = np.cross(finger_dir, desired_finger_dir)
-
-
-        midpoint_pos  = 0.5 * (left_tip + right_tip) # position of midpoint of two fingers
-        
-        horizontal_error = np.linalg.norm((cube_pos - midpoint_pos)[:2]) # horizontaal distance between end effector and cube
-        vertical_error = abs(midpoint_pos[2] - cube_pos[2])
-        midpoint_error = np.linalg.norm(midpoint_pos - cube_pos)
-        dim_cube = 2.0 * self.model.geom_size[self.cube_geom_id][0]
-
-        # ---------- State machine ----------
-        if vertical_error < 0.1:
-            self.vertical_closed = "done"
-        if horizontal_error < 0.005:
-            self.horizontal_closed = "done"
-
-        # approach -> closed -> lift
-        if self.grasp_state == "approach" and midpoint_error < 0.15*dim_cube and self.horizontal_closed == "done":
-            self.grasp_state = "closed"
-
-        if self.grasp_state == "closed":
-            self.grasp_state = "lift"
-
-# ---------- Target + gripper depending on state ----------
-        if self.grasp_state == "lift":
-            # Keep gripper closed and go straight up
-            target_pos = midpoint_pos.copy()
-            target_pos[2] = cube_pos[2] + 0.18
-            grip = 0.0
-        else:
-
-            # Phase 1: Coarse adjustment
-
-            ## Phase 1.1 First Adjust height and bring midpoint_pos 10 cm over the cube
-            if vertical_error > 0.1:
-                # print("Vertical_error: ", vertical_error)
-                target_pos = midpoint_pos.copy()
-                target_pos[2] = cube_pos[2] + 0.05
-                target_pos[:2] = cube_pos[:2]
-
-            ## Phase 1.2 Vertical adjustment complete: arm hovering 20 cm above the cube
-            ## Adjust horizontal error
-
-            elif horizontal_error > 0.005:
-                # print("Horizontal error: ", horizontal_error)
-                target_pos = midpoint_pos.copy()
-                target_pos[:2] = cube_pos[:2]
-
-            ## Phase 1.3 Micro Adjustment: both vertical and horizontal coarse adjustment done
-            ## now fine tuning, adjust midpoint of fingers to co-incide with cube center
-            else:
-                # Final grasp height = cube_pos + 0, 0, 1cm
-                target_pos = cube_pos + np.array([0.0, 0.0, dim_cube*0.19])
-
-            # ---------- Gripper logic ----------
-            # Keep gripper open until arm is close enough
-            if midpoint_error > dim_cube*0.15 and self.horizontal_closed == "not_done": # 5cm * 0.15 = 0.75cm = 0.0075
-                # print("midpoint_error: ", midpoint_error)
-                grip = 1.0          # open
-                
-            else:
-                grip = 0.0          # close
+        # 1. Decide whether to change state.
+        if self.grasp_state == "approach":
+            if hPosErr < 0.1 * self.dim_cube and vPosErr < 0.2 * self.dim_cube:
                 self.grasp_state = "closed"
+                self.grasp_target = approach_target.copy()
+                self.clsTimeStart = data.time
 
-        # Amplify position error
-        pos_error = target_pos - midpoint_pos
-        pos_error[0] *= 2.2
-        pos_error[1] *= 2.2
+        elif self.grasp_state == "closed":
+            if data.time - self.clsTimeStart >= self.closeWait:
+                if both_touching:
+                    self.grasp_state = "lift"
+                    self.last_contact_time = data.time
+                else:
+                    self.grasp_state = "approach"
 
-        # Angular Error measurement
-        """
-        Hand Rotation Matrix:
-        R[:, 0] = local x-axis, of the hand (in world)
-        R[:, 1] = local y-axis
-        R[:, 2] = local z-axis
+        elif self.grasp_state == "lift":
+            if both_touching:
+                self.last_contact_time = data.time
+            elif data.time - self.last_contact_time > 0.05:
+                self.grasp_state = "approach"
 
-        point z axis down
-        """
-        R = data.body(self.hand_body_id).xmat.reshape(3, 3)
+        # 2. Set the position and gripper command for the resulting state.
+        if self.grasp_state == "approach":
+            tgtPos = approach_target
+            grip = 1.0  # Open
 
-        z_current = R[:, 2]
-        z_desired = np.array([0.0, 0.0, -1.0])
+        elif self.grasp_state == "closed":
+            tgtPos = self.grasp_target.copy()
+            grip = 0.0  # Close while holding position
 
-        # need to measure error in angle right? cross product gives good result
-        # zero when aligned, 1 when perpendicular
-        ori_error = np.cross(z_current, z_desired)
+        elif self.grasp_state == "lift":
+            lift_time = data.time - self.clsTimeStart - self.closeWait
+            tgtPos = self.grasp_target.copy()
+            tgtPos[2] = min(0.20, self.grasp_target[2] + 0.10 * lift_time)
+            grip = 0.0  # Stay closed while lifting
 
-        # Total error
-        ori_weight = 0.6
-        finger_ori_weight = 0.5
-        task_error = np.concatenate([pos_error, ori_weight * ori_error + finger_ori_weight *  finger_ori_error])
+        # 3. Amplify Position Errors
+        posErr = tgtPos - mPos
+        posErr[0] *= 2.2
+        posErr[1] *= 2.2
+        posErr[2] *= 2.2
 
-        # ---------- 2. Differential IK (damped least squares) ----------
+    
+        """ Rotational Errors """
+        # 1. Desired Finger Orientation
+        fcVecX = np.dot(fVecU, cVec[:, 0])
+        fcVecY = np.dot(fVecU, cVec[:, 1])
+
+        if abs(fcVecX) >= abs(fcVecY):
+            desFingVec = cVec[:, 0] * np.sign(fcVecX)
+        else:
+            desFingVec = cVec[:, 1] * np.sign(fcVecY)
+
+        # 2. Finger Orientation Error
+        fOriErr = np.cross(fVecU, desFingVec)
+
+        # 3. Hand Orientation
+        hMat = data.body(self.hand_body_id).xmat.reshape(3, 3)
+        hVec = hMat[:, 2]
+        hDesVec = np.array([0.0, 0.0, -1.0])
+        hOriErr = np.cross(hVec, hDesVec)
+
+        """ Total Error """
+        fOriErrWght = 0.5
+        hOriErrWght = 0.5
+        taskErr = np.concatenate([posErr, fOriErrWght*fOriErr + hOriErrWght*hOriErr])
+
+        """ Controller (Jacobian + Differential IK)"""
         jacp = np.zeros((3, self.model.nv)) # translational
         jacr = np.zeros((3, self.model.nv)) # rotational
 
-        mujoco.mj_jacBody(self.model, data, jacp, jacr, self.hand_body_id)
+        mujoco.mj_jac(self.model, data, jacp, jacr, mPos, self.hand_body_id)
         
         J_pos = jacp[:, :7]
         J_ori = jacr[:, :7]
@@ -452,9 +421,8 @@ class PandaGrasper(gym.Env):
 
         damping = 1e-2
         JTJ = J.T @ J + damping * np.eye(7)
-        dq = np.linalg.solve(JTJ, J.T @ task_error)
-
-        error_norm = np.linalg.norm(pos_error)
+        dq = np.linalg.solve(JTJ, J.T @ taskErr)
+        error_norm = np.linalg.norm(taskErr)
         alpha = np.clip(0.75 * error_norm, 0.2, 0.7)
 
         # each joint has different limits: use self.model.jnt_range
@@ -477,9 +445,12 @@ class PandaGrasper(gym.Env):
         q_target[6] = np.clip(q[6] + alpha * dq[6], -2.8, 2.8)
 
         return np.concatenate([q_target, [grip]])
-    
+
     # write a function to drive the observe-act-observe outer loop
-    def step(self, policy_action):
+    def step(self, 
+             policy_action, 
+             controller_type="hybrid",
+             policy_weight=0.15):
 
         # clip policy action
         policy_action = np.clip(policy_action, 
@@ -491,9 +462,17 @@ class PandaGrasper(gym.Env):
                                                 self.data.body(self.cube_body_id).xpos,
                                                 self.data.body(self.hand_body_id).xpos)
 
-        final_action = base_action.copy()
-        final_action[:7] = base_action[:7] + 0.15*policy_action[:7]
-        final_action[7] = base_action[7] # gripper control as per baseline control
+        # Decide what type of controller to use
+        if controller_type == "hybrid":
+            final_action = base_action.copy()
+            final_action[:7] = base_action[:7] + policy_weight*policy_action[:7]
+            final_action[7] = base_action[7]
+
+        elif controller_type == "classical":
+            final_action = base_action.copy()
+
+        else:
+            final_action = policy_action.copy()
 
         final_action[:7] = np.clip(final_action[:7], -2.9, 2.9)
         final_action[7] = np.clip(final_action[7], 0.0, 1.0)
@@ -523,6 +502,11 @@ class PandaGrasper(gym.Env):
         In step we want the world to move forward in time, so we use mj_step.
         """
         for _ in range(self.n_substeps):
+            # Compensate for gravity and velocity-dependent forces on the arm.
+            if controller_type in ("classical", "hybrid"):
+                self.data.qfrc_applied[:7] = self.data.qfrc_bias[:7]
+            else:
+                self.data.qfrc_applied[:7] = 0.0
             mujoco.mj_step(self.model, self.data)
 
         obs = self._get_obs()
@@ -607,7 +591,9 @@ if __name__ == "__main__":
     for _ in range(n_steps):
         action = env.action_space.sample()
 
-        obs, reward, term, trunc, info = env.step(action)
+        obs, reward, term, trunc, info = env.step(action, 
+                                                  controller_type="classical",
+                                                  policy_weight=0.15)
         env.render()
 
         print(f"reward: {reward:.3f}, dist: {info['distance']:.3f}")
