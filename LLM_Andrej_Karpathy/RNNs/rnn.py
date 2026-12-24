@@ -1,4 +1,6 @@
 # Library Imports
+from turtle import back, forward
+
 import numpy as np
 from helpers import one_hot_encode, softmax
 
@@ -98,7 +100,42 @@ def forward_pass(inputs, targets, hprev, Wxh, Whh, Why, bh, by):
         loss += -1*np.log(ps[t][targets[t], 0])
 
     return loss, hs, ys, ps
-    
+
+# generalized numerical gradient checking for verification
+def gradient_check(param, dparam, inputs, targets, hprev, Wxh, Whh, Why, bh, by, num_checks=10):
+
+    epsilon = 1e-5
+    rng = np.random.default_rng(42)
+
+    # only the columns corresponding to the characters in this chunk contribute to dWxh
+    columns = np.unique(inputs) if param is Wxh else np.arange(param.shape[1])
+    indices = rng.choice(param.shape[0] * len(columns), num_checks, replace=False)
+    max_error = 0.0
+
+    for index in indices:
+        i, col = divmod(int(index), len(columns))
+        j = int(columns[col])
+        og_weight = param[i, j]
+
+        # change only one weight, keeping the initial hidden state the same for both passes
+        try:
+            param[i, j] = og_weight + epsilon
+            posLoss, _, _, _ = forward_pass(inputs, targets, hprev, Wxh, Whh, Why, bh, by)
+            param[i, j] = og_weight - epsilon
+            negLoss, _, _, _ = forward_pass(inputs, targets, hprev, Wxh, Whh, Why, bh, by)
+        finally:
+            param[i, j] = og_weight
+
+        numGrad = (posLoss - negLoss)/(2*epsilon)
+        backPropGrad = dparam[i, j]
+        max_error = max(max_error, abs(backPropGrad - numGrad))
+
+        # when both gradients are close to zero, even a small difference can give a large relative error
+        np.testing.assert_allclose(backPropGrad, numGrad, rtol=1e-5, atol=1e-8,
+                                   equal_nan=False, err_msg=f"Gradient mismatch at [{i}, {j}]")
+
+    return max_error
+
 # we need one more character after each input so that we have something to predict
 ## hence the last character in lyrics can only be a target
 ## we still use the last chunk even if it has fewer than seq_length inputs
@@ -261,7 +298,16 @@ while p < dataset_size-1:
         # 6. Compute dhnext
         dhnext = Whh.T @ da
 
-        pass
+
+    # check only the first chunk, before clipping or updating the weights
+    if p == 0:
+        for name, param, dparam in [("Wxh", Wxh, dWxh), ("Whh", Whh, dWhh),
+                                    ("Why", Why, dWhy), ("bh", bh, dbh), ("by", by, dby)]:
+            # hprev has already been updated, hence we use hs[-1]
+            print(f"Checking {name}")
+            error = gradient_check(param, dparam, inputs, targets, hs[-1], Wxh, Whh, Why, bh, by)
+            print(f"{name} passed, max absolute error = {error:.2e}")
+
 
     # gradient clipping
 
