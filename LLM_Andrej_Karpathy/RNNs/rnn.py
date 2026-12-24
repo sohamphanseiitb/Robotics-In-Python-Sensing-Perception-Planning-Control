@@ -52,6 +52,53 @@ hprev = np.zeros((hidden_size, 1))
 # 9. Create training data (sequences/chunks of text)
 p = 0 # pointer
 
+## implement the forward pass in a function
+def forward_pass(inputs, targets, hprev, Wxh, Whh, Why, bh, by):
+
+    # initialize hidden states, logits and probabilities
+    hs = {} # remember the hidden states for this chunk so we can use them during backpropagation
+    ys = {} # logits at each time step
+    ps = {} # all the probabilities after softmax
+
+    # at t = 0, hs[t-1] gives us the hidden state we carried over from the previous chunk
+    hs[-1] = np.copy(hprev)
+
+    # start from zero and accumulate the loss for this chunk
+    loss = 0.0
+
+    for t in range(len(inputs)):
+    
+        # Compute hidden state
+        # use h_t = tanh(W_{xh}*x_t + W_{hh}*h_{t-1} + b_h)
+        ## inputs[t] tells us where the 1 would be in x_t, so we can directly pick that column of Wxh
+        hs[t] = np.tanh(Wxh[:, [inputs[t]]] + Whh@hs[t-1] + bh)
+    
+        # Compute output logits
+        ## y_t = W_{hy}*h_t + b_y
+        ys[t] = Why@hs[t] + by
+    
+        # verification
+        assert hs[t].shape == (hidden_size, 1)
+        assert ys[t].shape == (vocab_size, 1)
+    
+        ps[t] = softmax(ys[t])
+    
+        # verification
+        assert ps[t].shape == (vocab_size, 1)
+        assert np.isclose(np.sum(ps[t]), 1.0)
+        assert np.all(ps[t] <= 1)
+        assert np.all(ps[t] >= 0)
+    
+        # accumulate cross-entropy loss
+        # L_t = -sum_i q_i * ln(p_i)
+        # qi is 1 for the correct next character and 0 for all the others
+        # p_i is the probability our RNN assigned to character i
+        ## essentially, only the term where q_i = 1 remains in the sum
+        ## targets[t] already gives us that index, so we pick that row from the only column of ps[t]
+        loss += -1*np.log(ps[t][targets[t], 0])
+
+    return loss, hs, ys, ps
+    
 # we need one more character after each input so that we have something to predict
 ## hence the last character in lyrics can only be a target
 ## we still use the last chunk even if it has fewer than seq_length inputs
@@ -68,47 +115,14 @@ while p < dataset_size-1:
     # make sure we have one target for every input
     assert len(inputs) == len(targets)
 
-    # forward pass
-    hs = {} # remember the hidden states for this chunk so we can use them during backpropagation
-    ys = {} # logits at each time step
-    ps = {} # all the probabilities after softmax
-
-    # at t = 0, hs[t-1] gives us the hidden state we carried over from the previous chunk
-    hs[-1] = np.copy(hprev)
-
-    # start from zero and accumulate the loss for this chunk
-    loss = 0.0
-
-    for t in range(len(inputs)):
-
-        # Compute hidden state
-        # use h_t = tanh(W_{xh}*x_t + W_{hh}*h_{t-1} + b_h)
-        ## inputs[t] tells us where the 1 would be in x_t, so we can directly pick that column of Wxh
-        hs[t] = np.tanh(Wxh[:, [inputs[t]]] + Whh@hs[t-1] + bh)
-
-        # Compute output logits
-        ## y_t = W_{hy}*h_t + b_y
-        ys[t] = Why@hs[t] + by
-
-        # verification
-        assert hs[t].shape == (hidden_size, 1)
-        assert ys[t].shape == (vocab_size, 1)
-
-        ps[t] = softmax(ys[t])
-
-        # verification
-        assert ps[t].shape == (vocab_size, 1)
-        assert np.isclose(np.sum(ps[t]), 1.0)
-        assert np.all(ps[t] <= 1)
-        assert np.all(ps[t] >= 0)
-
-        # accumulate cross-entropy loss
-        # L_t = -sum_i q_i * ln(p_i)
-        # q_i is 1 for the correct next character and 0 for all the others
-        # p_i is the probability our RNN assigned to character i
-        ## essentially, only the term where q_i = 1 remains in the sum
-        ## targets[t] already gives us that index, so we pick that row from the only column of ps[t]
-        loss += -1*np.log(ps[t][targets[t], 0])
+    loss, hs, ys, ps = forward_pass(inputs, 
+                                    targets, 
+                                    hprev, 
+                                    Wxh, 
+                                    Whh, 
+                                    Why, 
+                                    bh, 
+                                    by)
 
     # Aggregated Loss Metrics
     print("Sequence Loss: ", loss)
