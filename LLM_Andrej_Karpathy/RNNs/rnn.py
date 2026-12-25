@@ -33,10 +33,10 @@ def prepare_data():
 
     # 5. Test one-hot encoding for the character H
     x = one_hot_encode(char_to_idx['H'], vocab_size)
-    print(x)
-    print("Index of H: ", char_to_idx['H'])
-    print(x.shape)
-    print(np.sum(x))
+    # print(x)
+    # print("Index of H: ", char_to_idx['H'])
+    # print(x.shape)
+    # print(np.sum(x))
 
     return lyrics, unique_chars, char_to_idx
 
@@ -170,7 +170,7 @@ if __name__ == "__main__":
     hidden_size = 100
     seq_length = 25
     learning_rate = 0.1
-    num_epochs = 10
+    num_epochs = 100
 
     params = train(lyrics, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs)
     save_model(params, unique_chars)
