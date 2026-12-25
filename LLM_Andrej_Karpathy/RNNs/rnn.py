@@ -1,14 +1,34 @@
 # Library Imports
+from pathlib import Path
 import numpy as np
 from helpers import one_hot_encode
 from rnn_model import initialize_parameters, forward_pass, backward_pass, gradient_check, update_weights
-
 
 def prepare_data():
 
     # 1. Read lyrics.txt into a string
     with open("LLM_Andrej_Karpathy\\RNNs\\data\\lyrics.txt") as f:
         lyrics = f.read()
+
+    # 1.1. Separate the songs using the blank line between them
+    songs = lyrics.strip().split("\n\n")
+
+    # 1.2. Let's keep entire songs aside for validation
+    train_songs = []
+    val_songs = []
+
+    # keep every fifth song for validation, starting with the fourth song
+    ## with our current dataset, all the validation characters also occur in the training songs
+    for i in range(len(songs)):
+        if i % 5 == 3:
+            val_songs.append(songs[i])
+        else:
+            train_songs.append(songs[i])
+
+    # 1.3. Join only the training songs since we use lyrics to update our weights
+
+    lyrics = "\n\n".join(train_songs)
+    print(f"Training songs: {len(train_songs)}, Validation songs: {len(val_songs)}")
 
     # 2. Extract all the unique characters and sort them
     unique_chars = sorted(set(lyrics))
@@ -38,10 +58,55 @@ def prepare_data():
     # print(x.shape)
     # print(np.sum(x))
 
-    return lyrics, unique_chars, char_to_idx
+    return lyrics, val_songs, unique_chars, char_to_idx
 
 
-def train(lyrics, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs):
+def validation_loss(val_songs, char_to_idx, params, seq_length):
+
+    # 1. Get the weights and biases after training for this epoch
+    Wxh, Whh, Why, bh, by = params
+
+    # 2. Keep track of the loss and the number of predictions across all songs
+    total_loss = 0.0
+    num_predictions = 0
+
+    # 3. Let's go over one validation song at a time
+    for song in val_songs:
+
+        # 3.1. We are starting a new song, hence reset the hidden state and the pointer
+        hprev = np.zeros_like(bh)
+        p = 0
+        song_length = len(song)
+
+        while p < song_length - 1:
+
+            # 3.2. Get the end of this chunk
+            ## the last character in the song can only be a target
+            end = min(p + seq_length, song_length - 1)
+
+            # 3.3. Just like training, shift the targets by one character
+            inputs = [char_to_idx[ch] for ch in song[p:end]]
+            targets = [char_to_idx[ch] for ch in song[p+1:end+1]]
+
+            # 3.4. Compute the loss for this chunk
+            ## we only need the forward pass here since we don't update the weights during validation
+            loss, hs, _, _ = forward_pass(inputs, targets, hprev, Wxh, Whh, Why, bh, by)
+
+            # 3.5. Accumulate the loss and count how many predictions we actually made
+            ## the last chunk might have fewer than seq_length targets
+            total_loss += loss
+            num_predictions += len(targets)
+
+            # 3.6. Carry over the last hidden state for the next chunk of this song
+            hprev = hs[len(inputs)-1].copy()
+            p = end
+
+    # 4. Calculate the average loss per character across all validation songs
+    average_loss = total_loss/num_predictions
+    return average_loss
+
+
+def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs):
 
     dataset_size = len(lyrics)
     vocab_size = len(char_to_idx)
@@ -130,8 +195,14 @@ def train(lyrics, char_to_idx, hidden_size, seq_length, learning_rate, num_epoch
             # increment epoch
             epoch += 1
 
+            # calculate the average training loss per character
+            train_loss = epoch_loss/(dataset_size-1)
+
+            # let's see how well we predict characters in songs we haven't trained on
+            val_loss = validation_loss(val_songs, char_to_idx, params, seq_length)
+
             # print average loss per character
-            print(f"Epoch {epoch}/{num_epochs}, Average loss per character: {epoch_loss/(dataset_size-1):.4f}")
+            print(f"Epoch {epoch}/{num_epochs}, Training loss: {train_loss:.4f}, Validation loss: {val_loss:.4f}")
 
             # reset pointer
             p = 0
@@ -149,10 +220,14 @@ def save_model(params, unique_chars):
 
     Wxh, Whh, Why, bh, by = params
 
-    # Training Loop complete: save the trained model
-    # save the trained model
+    # make sure the checkpoints folder exists
+    checkpoint_dir = Path("LLM_Andrej_Karpathy/RNNs/checkpoints")
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    # save the trained model inside checkpoints/
+    model_path = checkpoint_dir / "lyrics_model.npz"
     np.savez(
-        "LLM_Andrej_Karpathy/RNNs/lyrics_model.npz",
+        model_path,
         Wxh=Wxh,
         Whh=Whh,
         Why=Why,
@@ -164,7 +239,7 @@ def save_model(params, unique_chars):
 
 if __name__ == "__main__":
 
-    lyrics, unique_chars, char_to_idx = prepare_data()
+    train_lyrics, val_songs, unique_chars, char_to_idx = prepare_data()
 
     # 6. Initialize the RNN
     hidden_size = 100
@@ -172,5 +247,5 @@ if __name__ == "__main__":
     learning_rate = 0.1
     num_epochs = 100
 
-    params = train(lyrics, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs)
+    params = train(train_lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs)
     save_model(params, unique_chars)

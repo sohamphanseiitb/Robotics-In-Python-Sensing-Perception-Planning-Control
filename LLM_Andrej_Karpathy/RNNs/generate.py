@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 from helpers import softmax
 
-# 1. Load the trained model
-model = np.load("LLM_Andrej_Karpathy/RNNs/lyrics_model.npz")
+# 1. Load the trained model from checkpoints/
+model = np.load("LLM_Andrej_Karpathy/RNNs/checkpoints/lyrics_model.npz")
 
 # 2. Extract the learned weights and biases
 Wxh = model["Wxh"]
@@ -108,9 +108,13 @@ for t in range(num_chars):
 
 print("Generated String: ", genChars)
 
+# make sure the generations folder exists
+generations_dir = Path(__file__).parent / "generations"
+generations_dir.mkdir(parents=True, exist_ok=True)
+
 # save the generated lyrics in a separate file each time we run the script
 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-output_file = Path(__file__).parent / f"lyrics_T{temperature}_{timestamp}.txt"
+output_file = generations_dir / f"lyrics_T{temperature}_{timestamp}.txt"
 with open(output_file, "x", encoding="utf-8") as f:
     f.write(genChars)
 
