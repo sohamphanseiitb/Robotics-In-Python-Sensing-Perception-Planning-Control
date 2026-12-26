@@ -2,6 +2,7 @@
 from pathlib import Path
 import numpy as np
 from helpers import one_hot_encode
+from generate import generate
 from rnn_model import initialize_parameters, forward_pass, backward_pass, gradient_check, update_weights
 
 def prepare_data():
@@ -110,6 +111,8 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
 
     dataset_size = len(lyrics)
     vocab_size = len(char_to_idx)
+    # keep the characters in the same order as their indices while generating lyrics
+    unique_chars = list(char_to_idx)
     params = initialize_parameters(hidden_size, vocab_size)
     Wxh, Whh, Why, bh, by = params
 
@@ -229,6 +232,16 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
         # print info:
         if iteration%100==0:
             print("Iteration Number: ", iteration, " Smooth Loss: ", smooth_loss)
+
+        # let's see what the network has learnt after every 1000 weight updates
+        if iteration % 1000 == 0:
+            seed_char = 'H'
+            num_chars = 200
+            temperature = 0.8
+
+            # use the current weights, generate() initializes its own hidden state
+            genChars = generate(params, unique_chars, seed_char, num_chars, temperature)
+            print("Generated String: ", genChars)
 
     return params
 
