@@ -4,6 +4,7 @@ import numpy as np
 from helpers import one_hot_encode
 from generate import generate
 from rnn_model import initialize_parameters, forward_pass, backward_pass, gradient_check, update_weights
+import matplotlib.pyplot as plt
 
 def prepare_data():
 
@@ -147,6 +148,14 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
     smooth_loss = np.log(vocab_size)
     alpha = 0.999
 
+    ## add variables to store training and validation loss
+    training_loss_history = []
+    validation_loss_history = []
+
+    ## best model checkpointing
+    best_val_loss = np.inf
+    best_epoch = 0 # epoch with the lowest validation loss
+
     # initialize a variable to track how many weight updates are complete:
     iteration = 0
 
@@ -217,6 +226,13 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
             # let's see how well we predict characters in songs we haven't trained on
             val_loss = validation_loss(val_songs, char_to_idx, params, seq_length)
 
+            # save the weights only if the validation loss has improved
+            ## we save them right away since the next weight update modifies them in place
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
+                best_epoch = epoch
+                save_model(params, unique_chars)
+
             # print average loss per character
             print(f"Epoch {epoch}/{num_epochs}, Training loss: {train_loss:.4f}, Validation loss: {val_loss:.4f}")
 
@@ -225,6 +241,10 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
 
             # reset hidden state
             hprev = np.zeros((hidden_size, 1))
+
+            # store training and val loss
+            training_loss_history.append(train_loss)
+            validation_loss_history.append(val_loss)
 
             # reset epoch loss
             epoch_loss = 0
@@ -243,7 +263,10 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
             genChars = generate(params, unique_chars, seed_char, num_chars, temperature)
             print("Generated String: ", genChars)
 
-    return params
+    if best_epoch > 0:
+        print(f"Best validation loss: {best_val_loss:.4f} at epoch {best_epoch}")
+
+    return params, training_loss_history, validation_loss_history
 
 
 def save_model(params, unique_chars):
@@ -266,6 +289,26 @@ def save_model(params, unique_chars):
         unique_chars=unique_chars
     )
 
+def plot_learning_curves(train_loss_hist, val_loss_hist):
+
+    # 1. Let's see how many epochs we actually completed
+    num_epochs = len(train_loss_hist)
+    epochs = range(1, num_epochs + 1)
+
+    # 2. Plot the average loss per character for both sets of songs
+    plt.figure(figsize=(9, 5))
+    plt.plot(epochs, train_loss_hist, label="Training loss")
+    plt.plot(epochs, val_loss_hist, label="Validation loss")
+
+    # 3. Label the axes and display the learning curves
+    plt.xlabel("Epoch")
+    plt.ylabel("Average cross-entropy loss per character")
+    plt.title("Character RNN training and validation loss")
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+
 
 if __name__ == "__main__":
 
@@ -277,5 +320,5 @@ if __name__ == "__main__":
     learning_rate = 0.1
     num_epochs = 100
 
-    params = train(train_lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs)
-    save_model(params, unique_chars)
+    params, train_loss_hist, val_loss_hist = train(train_lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate, num_epochs)
+    plot_learning_curves(train_loss_hist, val_loss_hist)
