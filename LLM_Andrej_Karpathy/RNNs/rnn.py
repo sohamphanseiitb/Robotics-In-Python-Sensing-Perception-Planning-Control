@@ -138,8 +138,14 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
     p = 0 # pointer
 
     # training for multiple epochs
+    ## also adding EMA loss for better loss tracking
     epoch = 0
     epoch_loss = 0.0
+    smooth_loss = np.log(vocab_size)
+    alpha = 0.999
+
+    # initialize a variable to track how many weight updates are complete:
+    iteration = 0
 
     # we need one more character after each input so that we have something to predict
     ## hence the last character in lyrics can only be a target
@@ -163,7 +169,13 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
         # print("Sequence Loss: ", loss)
         # print("Average loss per character: ", loss/len(inputs))
 
-        # accumulate epoch loss
+        # update smoothed loss: s_t = alpha*s_{t-1} + (1-alpha)*L_t
+        ## we used loss for this chunk, epoch_loss has loss across all chunks for this epoch
+        ## also, divided by number of characters, not using seq_length since last chunk might have fewer characters
+        ## using per character loss for better metrics
+        smooth_loss = alpha*smooth_loss + (1-alpha)*loss/len(inputs)
+
+        # accumulate epoch loss: total loss across all chunks
         epoch_loss += loss
 
         # these chunks are next to each other in the lyrics file
@@ -184,6 +196,7 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
                 print(f"{name} passed, max absolute error = {error:.2e}")
 
         update_weights(params, gradients, memory, learning_rate)
+        iteration += 1
 
         # move pointer to the next chunk
         p += seq_length
@@ -212,6 +225,10 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
 
             # reset epoch loss
             epoch_loss = 0
+
+        # print info:
+        if iteration%100==0:
+            print("Iteration Number: ", iteration, " Smooth Loss: ", smooth_loss)
 
     return params
 
