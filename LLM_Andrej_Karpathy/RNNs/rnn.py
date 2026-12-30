@@ -1,5 +1,6 @@
 # Library Imports
 from pathlib import Path
+from weakref import ref
 import numpy as np
 from helpers import one_hot_encode
 from generate import generate
@@ -159,6 +160,12 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
     # initialize a variable to track how many weight updates are complete:
     iteration = 0
 
+    ## early stopping
+    patience = 10 # how many epochs we wait for a meaningful improvement
+    min_delta = 0.001 # minimum drop in validation loss since the last meaningful improvement
+    epochs_without_improvement = 0
+    ref_val_loss = np.inf
+
     # we need one more character after each input so that we have something to predict
     ## hence the last character in lyrics can only be a target
     ## we still use the last chunk even if it has fewer than seq_length inputs
@@ -228,23 +235,35 @@ def train(lyrics, val_songs, char_to_idx, hidden_size, seq_length, learning_rate
 
             # save the weights only if the validation loss has improved
             ## we save them right away since the next weight update modifies them in place
+            # model checkpointing
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_epoch = epoch
                 save_model(params, unique_chars)
 
+            # early stopping
+            if val_loss <= ref_val_loss - min_delta:
+                ref_val_loss = val_loss
+                epochs_without_improvement = 0
+            else:
+                epochs_without_improvement += 1
+
             # print average loss per character
             print(f"Epoch {epoch}/{num_epochs}, Training loss: {train_loss:.4f}, Validation loss: {val_loss:.4f}")
+
+            # store both losses before we stop so we also plot the last epoch
+            training_loss_history.append(train_loss)
+            validation_loss_history.append(val_loss)
+
+            if epochs_without_improvement >= patience:
+                print(f"Early stopping at epoch {epoch} after {patience} epochs without meaningful improvement.")
+                break
 
             # reset pointer
             p = 0
 
             # reset hidden state
             hprev = np.zeros((hidden_size, 1))
-
-            # store training and val loss
-            training_loss_history.append(train_loss)
-            validation_loss_history.append(val_loss)
 
             # reset epoch loss
             epoch_loss = 0
