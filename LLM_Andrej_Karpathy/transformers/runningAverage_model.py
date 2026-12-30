@@ -45,6 +45,54 @@ class AverageLanguageModel(nn.Module):
 
         return logits
 
+    # add decorator to disable gradient tracking
+    @torch.no_grad()
+    def generate(self, inputs, max_new_tokens, seq_length):
+
+        for _ in range(max_new_tokens):
+
+            # 1. Extract the most recent seq_length tokens
+            """
+            We can use any number of characters, not necessarily seq_length. 
+            Let's say we have generated 30 characters, and we want to predict the 31st character
+            We have two options:
+            1. Use the entire history: the running average model can mathematically handle this, there is no constraint. 
+            2. Use a sliding window, using only the last 'x' (seq_length) number of characters.
+
+            3. Why sliding window might be better?
+            Consider the running average: if we have window of 5 characters:
+            - each character gets 20% weight
+
+            If we have 100 characters, each gets 2% 
+            Anf if we have 1000 characters, each gets 1%.
+
+            So its a heuristic and a design choice rather than a mathemetical constraint. 
+            here, we decide to use seq_length most recent tokens
+            """
+            tokens = inputs[-seq_length:]
+
+            # 2. Perform forward pass:
+            logits = self.forward(tokens)
+
+            # 3. Extract final row of logits
+            """
+            As we discussed we use the final row, since it haas the best context among all the rows
+            """
+            finalRow = logits[-1]
+
+            # 4. Convert into probabilities:
+            probs = torch.softmax(finalRow, dim=-1)
+
+            # 5. Sample one token using torch.multinomial()
+            # sample next character: using the probabilities
+            next_idx = torch.multinomial(probs, num_samples=1)
+
+            # 6. Append sampled token to inputs:
+            inputs = torch.cat((inputs, next_idx), dim=0)
+
+        # 7. return the generated sequence
+        return inputs
+
 lyrics_path = Path(__file__).resolve().parents[1] / "RNNs" / "data" / "lyrics.txt"
 text, stoi, itos, vocab, vocab_size = process_data(lyrics_path)
 data = torch.tensor([stoi[ch] for ch in text], dtype=torch.long)
@@ -53,7 +101,7 @@ data = torch.tensor([stoi[ch] for ch in text], dtype=torch.long)
 embedding_dim = 32 
 seq_length = 25
 learning_rate = 0.01
-num_epochs = 10
+num_epochs = 4
 
 # initialize model:
 model = AverageLanguageModel(vocab_size, embedding_dim)
@@ -121,3 +169,18 @@ while epoch < num_epochs:
 
     epoch += 1
 
+# Training complete:
+model.eval() # set model to evaluation mode
+
+prompt = "love"
+
+inputs = torch.tensor(
+    [stoi[ch] for ch in prompt],
+    dtype=torch.long
+)
+
+generated = model.generate(inputs, 200, seq_length)
+
+generated_text = ''.join(itos[i.item()] for i in generated)
+
+print(generated_text)
