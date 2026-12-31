@@ -85,13 +85,72 @@ class SelfAttention(nn.Module):
         """
         relevance = query @ keys.T
 
+        print("Relevance before masking: ", relevance)
+
+        ### 4.1.1. Implement Causal Masking
+        """
+        What is Causal Masking?
+
+        In the final attention weights, the first row contains weights for l. 
+        Row L, and column O mean: 
+            construct a representation for L, 
+            looking up for the character O, 
+            finding how strongly we weigh 'O's value vector with respect to L. 
+        Which means, how much of an effect 'O' has on L. 
+        But language is directional. And 'O'comes after L, hence O can have no effect on L.
+        Which is why we need to make those attention weights zero. 
+
+        This argument holds up more or less, but language is not directional. 
+        It is bi-directional: look at the following examples:
+
+        - I went to the bank to deposit money. 
+        - I sat on the bank of the river. 
+
+        The words after bank, help determine its meaning. Hence a model can use future context. 
+
+        However, for our application: we are building an auto-regressive language model,
+        where we generate text character by character, and where future characters haven't been generated yet. 
+
+        Which is why we will be enforcing that constraint. 
+        Now, how does Causal masking work?
+
+        For "love" the contextual representations (y's) are:
+
+        y_l = w_(l, l)*v_l + w_(l, o)*v_o + w_(l, v)*v_v + w(l, e)*v_e
+        and so on for y-o, y_v, y_e
+
+        w = [[w_(l, l)  w_(l, o), w_(l, v), w_(l, e)]
+             [w_(o, l), w_(o, o), w_(o, v), w_(o, e)]
+             [w_(v, l), w_(v, o), w_(v, v), w_(v, e)]
+             [w_(e, l), w_(e, o), w_(e, v), w_(e, e)]
+            ]
+        
+        w := attention weights matrix
+        
+        We make this a lower triangular matrix (everything above the diagnoal is zero)
+        Which is how we enforce causality: and this is causal masking
+
+        Note that in RNN, because the hidden states are generated in sequence, causality is embedded within the architecture. 
+        
+        """
+
+        T = x.shape[0] # determine sequence length
+        mask = torch.tril(torch.ones(T, T, device=x.device)) # create mask
+
+        print("Mask: ", mask)
+
+        # we are filling -inf here, so in softmax (e^x) makes them zero
+        relevance = relevance.masked_fill(mask == 0, float('-inf'))
+
+        print("Relevance after masking: ", relevance)
+
         ## 4.2 Convert logits into probabilities: attention weights
         """
         weights.dim: 4 * 4
         """
         weights = torch.softmax(relevance, dim=-1)
 
-        # verify
+        # verify : sum of each row is 1
         row_sums = weights.sum(dim=-1)
 
         assert torch.allclose(
@@ -99,7 +158,7 @@ class SelfAttention(nn.Module):
             torch.ones_like(row_sums)
         )
 
-        print(weights.shape)
+        print(weights)
 
         ## 4.3 Aggregate information
         """
@@ -116,6 +175,9 @@ class SelfAttention(nn.Module):
 
         """
         out = weights @ values
+
+        # verify: y_l (first character is same as value vector) = v_l, since there's just one weight, and it needs to sum to 1
+        assert torch.allclose(out[0], values[0])
 
         return out
 
