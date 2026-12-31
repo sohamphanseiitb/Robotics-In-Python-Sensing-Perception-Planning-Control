@@ -83,13 +83,13 @@ class SelfAttention(nn.Module):
         keys: numChars * 32
         query@keys.T = (numChars * 32) @ (32* numChars): numChars * numChars
 
-        Also, divide by \sqrt(d_k): where d_k is the embedding dim:
+        Also, divide by sqrt(d_k): where d_k is the embedding dim:
 
         A single attention score is sum_{i=1}^{d_k} q_i*k_i
 
         Var(q_i*k_i) = 1
         Var(s) = d_k
-        std(s) = \sqrt{d_k}
+        std(s) = sqrt{d_k}
 
         If relevance values keep increasing: the softmax probabilities are going to keep decreasing.
         Causing flatter gradients, and no meaningful updates to the weights. 
@@ -101,7 +101,7 @@ class SelfAttention(nn.Module):
         d_k = keys.shape[-1]
         relevance = (query @ keys.T) / (d_k ** 0.5)
 
-        print("Relevance before masking: ", relevance)
+        # print("Relevance before masking: ", relevance)
 
         ### 4.1.1. Implement Causal Masking
         """
@@ -153,12 +153,12 @@ class SelfAttention(nn.Module):
         T = x.shape[0] # determine sequence length
         mask = torch.tril(torch.ones(T, T, device=x.device)) # create mask
 
-        print("Mask: ", mask)
+        # print("Mask: ", mask)
 
         # we are filling -inf here, so in softmax (e^x) makes them zero
         relevance = relevance.masked_fill(mask == 0, float('-inf'))
 
-        print("Relevance after masking: ", relevance)
+        # print("Relevance after masking: ", relevance)
 
         ## 4.2 Convert logits into probabilities: attention weights
         """
@@ -174,7 +174,7 @@ class SelfAttention(nn.Module):
             torch.ones_like(row_sums)
         )
 
-        print(weights)
+        # print(weights)
 
         ## 4.3 Aggregate information
         """
@@ -199,13 +199,15 @@ class SelfAttention(nn.Module):
 
 # trials
 
-torch.manual_seed(42)
+if __name__ == "__main__":
 
-x = torch.randn(4, 32)
+    torch.manual_seed(42)
 
-attention = SelfAttention(32)
+    x = torch.randn(4, 32)
 
-scores = attention(x)
+    attention = SelfAttention(32)
 
-print(scores)
-print(scores.shape)
+    scores = attention(x)
+
+    print(scores)
+    print(scores.shape)
