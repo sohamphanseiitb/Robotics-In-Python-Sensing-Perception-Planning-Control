@@ -82,8 +82,24 @@ class SelfAttention(nn.Module):
         query: numChars * 32
         keys: numChars * 32
         query@keys.T = (numChars * 32) @ (32* numChars): numChars * numChars
+
+        Also, divide by \sqrt(d_k): where d_k is the embedding dim:
+
+        A single attention score is sum_{i=1}^{d_k} q_i*k_i
+
+        Var(q_i*k_i) = 1
+        Var(s) = d_k
+        std(s) = \sqrt{d_k}
+
+        If relevance values keep increasing: the softmax probabilities are going to keep decreasing.
+        Causing flatter gradients, and no meaningful updates to the weights. 
+
+        hence, dividing by the std deviation helps keep them magnitude in check. 
+        Just some kinda normalization
+
         """
-        relevance = query @ keys.T
+        d_k = keys.shape[-1]
+        relevance = (query @ keys.T) / (d_k ** 0.5)
 
         print("Relevance before masking: ", relevance)
 
