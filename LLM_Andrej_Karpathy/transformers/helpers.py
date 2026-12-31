@@ -93,7 +93,7 @@ def choose_device(model_class, data, vocab_size, embedding_dim, seq_length, lear
     times = {}
     for device in ("cpu", "cuda"):
         torch.manual_seed(42)
-        model = model_class(vocab_size, embedding_dim, use_attention=True).to(device)
+        model = model_class(vocab_size, embedding_dim, seq_length=seq_length, use_attention=True).to(device)
         optimizer = torch.optim.Adagrad(model.parameters(), lr=learning_rate)
         ids = data.to(device)
 
@@ -145,6 +145,9 @@ def save_model(folder, model_name, model, vocab, embedding_dim, seq_length):
         "vocab": vocab,
         "dim": embedding_dim,
         "context": seq_length,
+        # Record which layers to reconstruct when loading this checkpoint.
+        "use_attention": model.attention is not None,
+        "use_positional_embeddings": model.positional_embedding is not None,
     }
     torch.save(checkpoint, folder / (model_name + ".pt"))
 

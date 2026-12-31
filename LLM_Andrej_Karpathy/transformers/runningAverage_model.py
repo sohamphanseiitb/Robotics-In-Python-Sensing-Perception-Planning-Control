@@ -12,7 +12,12 @@ from attention import SelfAttention
 
 class AverageLanguageModel(nn.Module):
 
-    def __init__(self, vocab_size, embedding_dim, use_attention=False):
+    def __init__(self, 
+                 vocab_size, 
+                 embedding_dim, 
+                 seq_length=25,
+                 use_attention=False,
+                 use_positional_embeddings=False):
         
         super().__init__()
 
@@ -26,6 +31,12 @@ class AverageLanguageModel(nn.Module):
         if use_attention:
             self.attention = SelfAttention(embedding_dim)
 
+        # Initialize positions last so both attention runs start with identical Q, K and V.
+        self.positional_embedding = None
+        if use_positional_embeddings:
+            self.positional_embedding = nn.Embedding(seq_length, embedding_dim)
+        
+
     # forward pass expects the indices of the characters according to STOI
     def forward(self, inputs):
 
@@ -37,7 +48,18 @@ class AverageLanguageModel(nn.Module):
         # and stack them: so output will be 25*32 matrix which is x
         # Each of the L input IDs selects one row. For 'love', x has shape (4, 32).
         # love has 4 characters and each charactter has one embedding row. 
-        x = self.embedding(inputs)
+        token_embeddings = self.embedding(inputs)
+
+        # pass through positional embeddings:
+        if self.positional_embedding is None:
+            x = token_embeddings
+        else:
+            T = inputs.shape[0]
+            positions = torch.arange(T, device=inputs.device)
+            position_embeddings = self.positional_embedding(positions)
+
+            # add both token and position embeddings
+            x = token_embeddings + position_embeddings
 
         if self.attention is None:
             # use running average model
@@ -238,14 +260,22 @@ def main():
         validation_data.append(song.to(device))
 
     results = helpers.create_results_folder()
-    for model_name in ("average", "attention"):
+    for model_name in ("average", "attention", "attention_position"):
         print("Training", model_name)
-        use_attention = model_name == "attention"
+        # Only the third model adds position vectors before causal attention.
+        use_attention = model_name in ("attention", "attention_position")
+        use_positions = model_name == "attention_position"
 
         # initialize model:
         # Reset before each build. Benchmark updates never carry over into training.
         torch.manual_seed(42)
-        model = AverageLanguageModel(vocab_size, embedding_dim, use_attention)
+        model = AverageLanguageModel(
+            vocab_size=vocab_size,
+            embedding_dim=embedding_dim,
+            seq_length=seq_length,
+            use_attention=use_attention,
+            use_positional_embeddings=use_positions
+        )
         model.to(device)
 
         # model optimizer
